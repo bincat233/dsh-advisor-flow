@@ -7,7 +7,7 @@ const quietLogger = { info() {}, warn() {}, debug() {} };
 
 const PARENT = { id: 'parent-session-1' };
 
-test('R-02-007/AC-01 子会话发起：label 标识顾问与入口，start 请求承载 prompt/parent/signal/agentOptions/toolFilter/persona', async () => {
+test('R-02-007/AC-01 子会话发起：label 标识顾问与入口，startActivation 请求承载 prompt/parent/signal/agentOptions/agentPreset，协议提示为 prompt 前缀', async () => {
     const run = fakeRun({ stopReason: 'completed', output: [{ type: 'text', text: '意见全文。' }] });
     const subagents = createFakeSubagents({ runs: [run] });
     const presenter = createSubsessionPresenter({ subagents, logger: quietLogger });
@@ -27,10 +27,12 @@ test('R-02-007/AC-01 子会话发起：label 标识顾问与入口，start 请�
     assert.equal(request.label, 'Advisor review (manual)'); // AC-01：标签标识顾问与入口
     assert.equal(request.prompt.length, 1);
     assert.equal(request.prompt[0].type, 'text');
-    assert.equal(request.prompt[0].text, '素材全文'); // AC-05：prompt 即装配产物（R-02-006 契约不变）
+    assert.equal(request.prompt[0].text, 'ADVISOR SYSTEM PROMPT\n\n素材全文'); // 协议提示前缀 + 素材（R-02-006 契约不变）
     assert.equal(request.parent, PARENT); // 父会话关联（子会话条目挂当前会话）
-    assert.equal(request.toolFilter.allow.length, 0); // AC-05：零工具（NG-1）
-    assert.equal(request.persona, 'ADVISOR SYSTEM PROMPT'); // 协议提示经 persona 承载
+    assert.equal(request.agentPreset, 'advisor-flow'); // AC-05：零工具由 preset 承载（NG-1）
+    assert.equal('toolFilter' in request, false); // DSH >= 0.2.1-rc.2 已无该字段
+    assert.equal(request.delivery, 'caller'); // 结果只回调用方，不投递给父模型
+    assert.equal('persona' in request, false);
     assert.deepEqual(request.agentOptions, { provider: 'gpu', model: 'advisor-model', maxTokens: 1024 });
     assert.equal(run.disposeCalls, 1); // 结算后句柄释放
 });
@@ -82,12 +84,12 @@ test('R-02-007/AC-03 降级链：缝缺失、无合规提供方、发布前失�
     const missing = createSubsessionPresenter({ logger: quietLogger });
     assert.equal((await missing.present({})).kind, 'fallback');
     // 名单无语义合规提供方：spawn 不在场、唯一 provider 继承父上下文。
-    const inheritedProvider = { name: 'fork', capabilities: { agentOptions: true, toolFilter: true }, inheritsParentContext: true };
+    const inheritedProvider = { name: 'fork', capabilities: { agentOptions: true, agentPreset: false }, inheritsParentContext: true };
     const subagents = createFakeSubagents({ providers: [inheritedProvider] });
     const presenter = createSubsessionPresenter({ subagents, logger: quietLogger });
     const fallback = await presenter.present({ promptText: 'x', parent: PARENT, signal: new AbortController().signal, entry: 'tool' });
     assert.equal(fallback.kind, 'fallback');
-    assert.equal(subagents.startCalls, 0); // 发布前判定：不发起 start
+    assert.equal(subagents.startCalls, 0); // 发布前判定：不发起 startActivation
     // 发布前失败：start 抛错 → fallback（无 run 可 dispose）。
     const failing = createFakeSubagents({ startError: new Error('provider rejected') });
     const failingPresenter = createSubsessionPresenter({ subagents: failing, logger: quietLogger });
@@ -160,17 +162,23 @@ test('R-02-007/AC-04 发布后拒绝且信号已中止 → aborted 终态（超�
     assert.match(outcome.reason, /manual consultation cancelled/);
 });
 
-test('R-02-007/AC-05 呈现提供方语义约束：零工具 allowlist 与素材透传经 start 请求断言；优先 spawn 后端', async () => {
-    const renamed = eligibleSpawnProvider('spawn-renamed'); // 部署改名场景
+test('R-02-007/AC-05 呈现提供方语义约束：零工具由 agentPreset 承载、素材透传经 startActivation 请求断言；部署改名经 preferredProvider 指定', async () => {
+    const renamed = eligibleSpawnProvider('spawn-renamed'); // 部署改名场景：服务不再枚举名单，调用方必须指名
     const run = fakeRun({ stopReason: 'completed', output: [{ type: 'text', text: 'ok' }] });
     const subagents = createFakeSubagents({ providers: [renamed], runs: [run] });
     const promptText = '<conversation>...</conversation>\nTargeted focus: q';
-    const outcome = await createSubsessionPresenter({ subagents, logger: quietLogger })
-        .present({ promptText, parent: PARENT, signal: new AbortController().signal, agentOptions: { provider: 'p', model: 'm' }, persona: 'P', entry: 'tool' });
+    // 未指名 → 默认查 `spawn`，查不到即发布前降级（不猜名单）。
+    const unnamed = await createSubsessionPresenter({ subagents, logger: quietLogger })
+        .present({ promptText, parent: PARENT, signal: new AbortController().signal, entry: 'tool' });
+    assert.equal(unnamed.kind, 'fallback');
+    assert.equal(subagents.startCalls, 0);
+    const outcome = await createSubsessionPresenter({ subagents, logger: quietLogger, preferredProvider: 'spawn-renamed' })
+        .present({ promptText, parent: PARENT, signal: new AbortController().signal, agentOptions: { provider: 'p', model: 'm' }, entry: 'tool' });
     assert.equal(outcome.kind, 'answered');
-    assert.equal(subagents.requests[0].name, 'spawn-renamed'); // 名单解析覆盖改名
-    assert.equal(subagents.requests[0].request.prompt[0].text, promptText); // 素材原样出境（R-02-006 不变）
-    assert.deepEqual(subagents.requests[0].request.toolFilter, { allow: [] }); // 零工具
+    assert.equal(subagents.requests[0].name, 'spawn-renamed');
+    assert.equal(subagents.requests[0].request.prompt[0].text, promptText); // 素材原样出境（R-02-006 不变；无 persona 则无前缀）
+    assert.equal(subagents.requests[0].request.agentPreset, 'advisor-flow'); // 零工具（NG-1）
+    assert.equal('toolFilter' in subagents.requests[0].request, false);
 });
 
 test('R-02-007/AC-06 空输出或无非空文本按失败处置：EMPTY 诊断；用量在 dispose 前提取', async () => {

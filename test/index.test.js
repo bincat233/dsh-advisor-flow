@@ -895,11 +895,11 @@ test('R-02-001/AC-07 Scout 二次调用与主咨询同语义跟随宿主模型 m
     services.dispose();
 });
 
-/** 假 subagents 缝：每次 start 发布一个即时结算为 proceed 裁决的 one-shot 顾问子会话。 */
+/** 假 subagents 缝：每次 startActivation 发布一个即时结算为 proceed 裁决的 one-shot 顾问子会话。 */
 function fakeAdvisorSubagents() {
     return createFakeSubagents({
         makeRun: (callIndex) => ({
-            id: `advisor-child-${callIndex}`,
+            childId: `advisor-child-${callIndex}`,
             result: Promise.resolve({ stopReason: 'completed', output: [{ type: 'text', text: 'Decision: proceed\n\nAdvisor 子会话意见。' }] }),
             dispose: async () => {},
         }),
@@ -918,7 +918,7 @@ test('T-022 接线级递归守卫：收口评审生成的顾问子会话，其�
     await settle();
     assert.equal(subagents.startCalls, 1);
     assert.equal(subagents.requests[0].request.label, 'Advisor review (turn-review)');
-    assert.equal(subagents.requests[0].request.toolFilter.allow.length, 0);
+    assert.equal(subagents.requests[0].request.agentPreset, 'advisor-flow');
     // 顾问子会话自己的收口：命中呈现登记，豁免——不再发布子会话（递归被阻断）。
     await handler({ turn: 'turn-1', signal: undefined, agent: { id: 'advisor-child-1' } });
     await settle();

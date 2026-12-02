@@ -2,6 +2,31 @@
 # the profile root (mirrors dsh-advisor's bundle patch shape). Per-row config
 # (enabled/advisor/privacy/...) lands in the user's profile cordis.patch.yml
 # under id: advisor-flow (T2 schema).
+#
+# `preset-advisor-flow` is the tool-less composition the advisor subsession
+# runs on (DSH >= 0.2.1-rc.2: `toolFilter` left the subagent API, so a child's
+# tools are whatever its preset mounts). It deliberately lists no `tool-*` row,
+# and `dsh-advisor-flow/tool-mask` masks the profile-root GLOBAL tools the preset
+# cannot reach (ask_advisor, session_*, ...): `tools.restrict({allow: []})` on the
+# preset scope intersects every agent under it. The advisor protocol prompt
+# arrives as the child's first message, not as persona, so the frozen prompt text
+# stays in lib/prompts.
 - insert:
     - id: advisor-flow
       name: dsh-advisor-flow
+    - id: preset-advisor-flow
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: advisor-flow
+        name: Advisor (dsh-advisor-flow 子会话专用，无工具)
+        description: 顾问子会话的零工具组合；不要作为主会话 preset 选择。
+        order: 99
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: You are an advisor reviewing an executor agent's work. You have no tools; answer with advice only.
+              complete: true
+              includeRuntimeContext: false
+          - id: tool-mask
+            name: 'dsh-advisor-flow/tool-mask'

@@ -23,6 +23,7 @@
   "exports": {
     ".": "./lib/index.js",
     "./client": "./lib/client.js",
+    "./tool-mask": "./lib/tool-mask.js",
     "./package.json": "./package.json"
   },
   "files": [

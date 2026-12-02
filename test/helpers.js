@@ -153,7 +153,7 @@ export async function pump(turns = 6) {
 export function eligibleSpawnProvider(name = 'spawn') {
     return {
         name,
-        capabilities: { agentOptions: true, outputSchema: true, depthLimit: true, toolFilter: true, persona: true },
+        capabilities: { agentOptions: true, agentPreset: true, outputSchema: true, depthLimit: true },
         inheritsParentContext: false,
     };
 }
@@ -161,7 +161,7 @@ export function eligibleSpawnProvider(name = 'spawn') {
 /** 构造一个结算为给定 result 的假 run；记录 dispose 调用。 */
 export function fakeRun(result, { failDispose = false } = {}) {
     return {
-        id: 'subsession-1',
+        childId: 'subsession-1',
         result: Promise.resolve(result),
         disposeCalls: 0,
         dispose() {
@@ -172,8 +172,9 @@ export function fakeRun(result, { failDispose = false } = {}) {
 }
 
 /**
- * 假 subagents 缝：登记 providers；start 捕获请求并按脚本返回 run（或抛错
- * 模拟发布前失败）。脚本 run 耗尽时经 `makeRun(callIndex)` 兜底生成。
+ * 假 subagents 缝（DSH >= 0.2.1-rc.2 形态）：按名查 provider；
+ * `startActivation` 捕获请求并按脚本返回 activation（或抛错模拟发布前
+ * 失败）。脚本 run 耗尽时经 `makeRun(callIndex)` 兜底生成。
  */
 export function createFakeSubagents({ providers = [eligibleSpawnProvider()], runs = [], startError, makeRun } = {}) {
     const registry = new Map(providers.map((provider) => [provider.name, provider]));
@@ -183,9 +184,9 @@ export function createFakeSubagents({ providers = [eligibleSpawnProvider()], run
         registry,
         requests,
         startCalls: 0,
-        async start(name, request) {
+        async startActivation(request) {
             this.startCalls += 1;
-            requests.push({ name, request });
+            requests.push({ name: request.provider, request });
             if (startError) {
                 throw startError;
             }
@@ -196,7 +197,6 @@ export function createFakeSubagents({ providers = [eligibleSpawnProvider()], run
             return run;
         },
         getProvider: (name) => registry.get(name),
-        list: () => [...registry.keys()],
     };
 }
 
